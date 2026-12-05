@@ -1,0 +1,78 @@
+--- a/docker/patch/dspark_adaptive.py	2026-12-05 12:24:06.000000000 +0800
++++ b/docker/patch/dspark_adaptive.py
+@@ -190,9 +190,13 @@
+             self.tau_table = torch.tensor(rows, dtype=torch.float32, device=device)
+         # Verify width per request state; k (nothing masked) until the drafter records one.
+         self.verify_len = torch.full((max_num_reqs,), k, dtype=torch.int32, device=device)
++        self.b2_cap = torch.full((max_num_reqs,), 1_000_000, dtype=torch.int32, device=device)
++        self._b2_cap_active = False
++        self._step_b2_cap_active = False
+         # This step's widths, snapshotted by prepare(): the MoE remap and the rejection
+         # mask read the same values even if a record() lands between them.
+         self.step_len = self.verify_len.clone()
++        self.step_b2_cap = self.b2_cap.clone()
+         self.masked = torch.zeros(max_num_tokens, dtype=torch.bool, device=device)
+         self.iota = torch.arange(max_num_tokens, dtype=torch.int64, device=device)
+         # Routing source row per input row: itself, or its anchor when masked (src[t] <= t).
+@@ -218,6 +222,9 @@
+         if not input_batch.num_draft_tokens:
+             return
+         self.step_len.copy_(self.verify_len)
++        self._step_b2_cap_active = self._b2_cap_active
++        if self._step_b2_cap_active:
++            self.step_b2_cap.copy_(self.b2_cap)
+         rows = input_batch.logits_indices
+         local = input_batch.expanded_local_pos
+         # When SAM extends a request past k_base (local > self.k) and all k_base
+@@ -225,7 +232,11 @@
+         # tail unmasked; if cap < k (explicit VERIFY_MAX) or confidence cut early, mask.
+         req_step_len = self.step_len[input_batch.expanded_idx_mapping]
+         if self.cap >= self.k:
+-            eff_len = torch.where(req_step_len >= self.k, torch.full_like(req_step_len, 1_000_000), req_step_len)
++            if self._step_b2_cap_active:
++                req_b2_cap = self.step_b2_cap[input_batch.expanded_idx_mapping]
++                eff_len = torch.where(req_step_len >= self.k, req_b2_cap, req_step_len)
++            else:
++                eff_len = torch.where(req_step_len >= self.k, torch.full_like(req_step_len, 1_000_000), req_step_len)
+         else:
+             eff_len = req_step_len
+         cut = local > eff_len
+@@ -262,7 +273,11 @@
+ 
+         req_step_len = self.step_len[expanded_idx_mapping]
+         if self.cap >= self.k:
+-            eff_len = torch.where(req_step_len >= self.k, torch.full_like(req_step_len, 1_000_000), req_step_len)
++            if self._step_b2_cap_active:
++                req_b2_cap = self.step_b2_cap[expanded_idx_mapping]
++                eff_len = torch.where(req_step_len >= self.k, req_b2_cap, req_step_len)
++            else:
++                eff_len = torch.where(req_step_len >= self.k, torch.full_like(req_step_len, 1_000_000), req_step_len)
+         else:
+             eff_len = req_step_len
+         cut = expanded_local_pos > eff_len
+@@ -283,6 +298,25 @@
+         tau = self.tau_for(num_reqs)
+         self.verify_len[idx_mapping] = verify_width(confidence[:num_reqs], tau, self.cap)
+ 
++    def set_block2_cap(self, caps, idx_mapping) -> None:
++        self.b2_cap[idx_mapping] = caps[: idx_mapping.shape[0]]
++        self._b2_cap_active = True
++
++    def reset_block2_cap(self, idx_mapping) -> None:
++        if self._b2_cap_active:
++            self.b2_cap.fill_(1_000_000)
++            self._b2_cap_active = False
++
++
++def set_block2_cap(caps, idx_mapping) -> None:
++    if _STATE is not None:
++        _STATE.set_block2_cap(caps, idx_mapping)
++
++
++def reset_block2_cap(idx_mapping) -> None:
++    if _STATE is not None:
++        _STATE.reset_block2_cap(idx_mapping)
++
+ 
+ def _refusal(runner) -> str | None:
+     from vllm.v1.worker.gpu.spec_decode.dspark.speculator import DSparkSpeculator

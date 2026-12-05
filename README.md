@@ -15,6 +15,8 @@
 | [性能 A/B 與驗收](docs/ab-results.zh-TW.md) | 方法、24 筆逐筆紀錄、300K 長文與限制 |
 | [版本鎖定](recipe.lock.json) | 引擎、模型、覆層、Engram、kit、Zig 的 revision 與 SHA256 |
 | [補丁來源](patches/README.zh-TW.md) | 0100–0103 的用途、上游歸因與 metadata 整理 |
+| [路線 A：vLLM `e22-perf7`＋C5 雙項加速](docs/route-a-vllm-e22.zh-TW.md) | `sfxnz e22-perf7` 去限制嫁接、雙軌 RoCE Direct AR（2.26x）與 GPU Suffix Extender（`code_edit` 118 tok/s） |
+| [vLLM C5 補丁與編譯說明](patches/vllm-e22-c5/README.zh-TW.md) | `roce_direct_ar.{cu,py}`、`gpu_suffix_ext.py` 與 `dspark_adaptive_b2cap.patch` |
 | [本次公開版驗證](docs/verification.zh-TW.md) | 可重複命令、測試結果及未驗範圍 |
 
 需要兩台各 128 GB 統一記憶體的 DGX Spark／GX10、可用的 ConnectX-7 RoCE／RDMA 直連、各自的本機 NVMe、aarch64 CUDA／sm121 工具鏈及 NVIDIA Container Toolkit。預留模型、Engram、graft、rank cache、建置與 spill 空間；完整準備通常需要數百 GB，不能只按約 196 GiB 的模型大小估算磁碟。
@@ -43,7 +45,13 @@
 - **A1 → B → A2 交叉實測**：單流短提示 **`90.91 → 93.00 tok/s`（`+2.30%`）**、1735-token 提示 **`85.47 → 86.98 tok/s`（`+1.76%`／TTFT `-5.33%`）**、3-stream sum **`135.65 → 141.41 tok/s`（`+4.24%`）**、Cold 64K Prefill TTFT **`30.45s → 27.18s`（`-10.75%`／`+12.05% tok/s`）**。
 - **正式雙 rail 上線後實測驗證**：API smoke 全數通過（401、Chat SSE、10 段串流 DSML 工具參數、Responses、Anthropic thinking、Vision），matched 短提示 9 筆中位 **`92.64 tok/s`**（TTFT `0.307s`）、1735-token 提示 3 筆中位 **`87.03 tok/s`**（TTFT `1.052s`）、3-stream 併發 sum **`141.43 tok/s`**、Cold 64K Prefill TTFT **`27.178s`（`2,397.5 tok/s`）**、Cold 131K Prefill（`130,609` tok，`cached=0`）TTFT **`56.554s`（`2,309.5 tok/s`）**（`MemAvailable` 最低 `6.353 / 6.846 GiB`）。
 
+同日亦於同組 2× GB10 完成 **路線 A（[sfxnz e22-perf7](https://github.com/sfxnz/DeepSeek-V4.1-Flash-1017-EXL3-2.7bpw-vLLM-2x-DGX-Spark)＋`drowzeys` FP8 `wo_b_l10_35_1017` 去限制嫁接＋C5 雙項加速）** 實作與驗證（詳見 [路線 A 報告](docs/route-a-vllm-e22.zh-TW.md)）：
+- **雙軌 200G RoCEv2 Direct All-Reduce（項目 2）**：80× BF16 All-Reduce CUDA Graph 達 `15.7 µs/call`（`M=6`，**2.26x** NCCL）與 `20.6 µs/call`（`M=10`，**2.22x**），bit-exact（`max_abs_diff = 0.0`）。
+- **GPU 零延遲 Prompt 錨定 Suffix Draft Extender（項目 1）＋項目 2 合併（C5）**：對比路線 A 原版 `A0` 五項單流全面提升（程式三項幾何平均 **`75.74 → 85.85 tok/s` `+13.3%`**、五項總平均 **`74.99 → 83.46 tok/s` `+11.3%`**）：`matched_short` **`78.68 tok/s`**（峰值 `81.51`）、`code_edit` 改檔重構 **`118.01 tok/s`**（峰值 `118.76`，**+26.3%**）、`bench_decode code` **`68.14 tok/s`**、`prose` **`52.72 tok/s`**、`structured` **`121.58 tok/s`**；64K 冷啟動 Prefill `16.98s`（`3,832 tok/s`，較單軌 TensorFold 快 ~80%）。
+
 ## 上游與授權
+
+- [sfxnz 雙 Spark vLLM EXL3 2.7bpw recipe](https://github.com/sfxnz/DeepSeek-V4.1-Flash-1017-EXL3-2.7bpw-vLLM-2x-DGX-Spark)（`e22-perf7`；其 `vllm-exl3` 插件採 `AGPL-3.0-only`）。
 
 - [Mia 的雙 Spark recipe](https://github.com/MiaAI-Lab/DeepSeek-v4.1-Flash-1017-2x-DGX-Sparks)、[EAQ v1.1 模型](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1.1-2.9-bpw)。
 - [drowzeys／Keys 去限制覆層](https://huggingface.co/drowzeys/keys-DeepSeek-V4.1-Flash-1017-Abliterated)。
