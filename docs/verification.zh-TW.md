@@ -20,6 +20,6 @@ git diff --check
 
 ## 歷史實機驗收與本次未驗範圍
 
-[A/B 報告](ab-results.zh-TW.md) 中的 2026-11-17 引擎更新驗收、2026-11-20 `TF_DS_RDMA_CPUS=0`／`TF_DS_ENGRAM_LEAD=1` 實測與 2026-12-05 雙 rail RoCE 實測皆為原雙機服務的實測證據，不是本次公開整理在其他硬體上的重跑結果。公開整理只重新跑 Python 單元測試、A/B 核算與資料／隱私檢查，沒有再次部署模型、重跑 GB10 CUDA build 或重新下載／hash 全部權重；雙 rail RoCE 尚未測 131K–300K 長文與 24 小時穩定性壓測。
+[A/B 報告](ab-results.zh-TW.md) 中的 2026-11-17 引擎更新驗收、2026-11-20 `TF_DS_RDMA_CPUS=0`／`TF_DS_ENGRAM_LEAD=1` 實測與 2026-12-05 雙 rail RoCE 交叉實測暨正式切換上線驗收（含 API smoke、matched 3 輪測速、3-stream 併發、Cold 64K／131K Prefill 與硬體 50% / 50% port 分流計數器）皆為原雙機服務的實測證據，不是在其他第三方空機上的重跑結果。公開倉之程式碼測試只重跑 Python 單元測試、A/B 核算與資料／隱私檢查，沒有包含在另一組空機重跑 GB10 CUDA build 或重新下載／hash 全部權重；雙 rail 切換後尚未重測 300K 長對話重啟恢復與 24 小時穩定性壓測。
 
 公開 supervisor 的 SSH adapter 有本輪 mock 行為驗證；原 pair 狀態機回歸通過，尚未在另一組主機做 OpenSSH 常駐端到端測試。從零建置映像／首次建容器的文件是重現步驟，不能當作本次空機驗收結果。尚未測滿 1M、24h soak、冷 page-cache、hard guard／rank crash 注入與拒答率，原 `/tmp` 的兩個 O_DIRECT 故障注入測試也沒有宣稱修復。

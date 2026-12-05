@@ -38,11 +38,10 @@
 - **`TF_DS_ENGRAM_LEAD=1`**：開啟 Engram chunk-ahead 預讀，64K 冷啟動 prefill TTFT 由 `29.841s`／`30.316s` 降至 `28.690s`（`-4.6%`／`+4.8% tok/s`），131K 冷啟動由 `62.108s`／`63.343s` 降至 `59.186s`（`-5.6%`／`+6.0% tok/s`），輸出 SHA256 一致。
 - **合併部署回歸（`TF_DS_RDMA_CPUS=0`＋`TF_DS_ENGRAM_LEAD=1`）**：3 輪短提示中位 `91.61 tok/s`、3 輪 1735-token 提示中位 `85.78 tok/s`、冷啟動 64K TTFT `28.641s`（`2279.4 tok/s`）。
 
-2026-12-05（台灣時間），於上述相同映像與設定上完成 **雙 rail RoCE**（`rocep1s0f1,roceP2p1s0f1`＋`NCCL_CROSS_NIC=0`）A1 → B → A2 交叉實測，硬體計數器確認兩條 rail 呈 50% / 50% 負載分流、輸出 SHA256 全數一致：
+2026-12-05（台灣時間），於上述相同映像與設定上完成 **雙 rail RoCE**（`rocep1s0f1,roceP2p1s0f1`＋`NCCL_CROSS_NIC=0`）A1 → B → A2 交叉實測並**正式切換上線驗收**，硬體計數器確認兩條 rail 呈 50% / 50% 負載分流、輸出 SHA256 全數一致：
 
-- **單流 Decode**：短提示 9 筆中位 **`90.91 → 93.00 tok/s`（`+2.30%`）**；1735-token 較長提示 **`85.47 → 86.98 tok/s`（`+1.76%`）**、TTFT **`-5.33%`**。
-- **3-stream 併發總吞吐**：sum **`135.65 → 141.41 tok/s`（`+4.24%`）**、wall decode **`127.38 → 132.41 tok/s`（`+3.95%`）**。
-- **Cold 64K Prefill（`cached=0`）**：TTFT **`30.45s → 27.18s`（`-10.75%`／`+12.05% tok/s`，`2,127.3 → 2,383.7 tok/s`）**。
+- **A1 → B → A2 交叉實測**：單流短提示 **`90.91 → 93.00 tok/s`（`+2.30%`）**、1735-token 提示 **`85.47 → 86.98 tok/s`（`+1.76%`／TTFT `-5.33%`）**、3-stream sum **`135.65 → 141.41 tok/s`（`+4.24%`）**、Cold 64K Prefill TTFT **`30.45s → 27.18s`（`-10.75%`／`+12.05% tok/s`）**。
+- **正式雙 rail 上線後實測驗證**：API smoke 全數通過（401、Chat SSE、10 段串流 DSML 工具參數、Responses、Anthropic thinking、Vision），matched 短提示 9 筆中位 **`92.64 tok/s`**（TTFT `0.307s`）、1735-token 提示 3 筆中位 **`87.03 tok/s`**（TTFT `1.052s`）、3-stream 併發 sum **`141.43 tok/s`**、Cold 64K Prefill TTFT **`27.178s`（`2,397.5 tok/s`）**、Cold 131K Prefill（`130,609` tok，`cached=0`）TTFT **`56.554s`（`2,309.5 tok/s`）**（`MemAvailable` 最低 `6.353 / 6.846 GiB`）。
 
 ## 上游與授權
 

@@ -47,7 +47,7 @@ DGX Spark／GB10 的 ConnectX-7 單一 QSFP 埠暴露兩條獨立 PCIe link（�
 
 - **前置條件**：確認兩端兩組介面皆配置互連子網且 `ibdev2netdev` 顯示 `Up`、兩組裝置的 RoCE v2 GID index 一致（本實機皆為 `gid_index=3`、`path_mtu=5`），並於容器掛入兩組裝置對應的 `/dev/infiniband/uverbs*`。
 - **設定方式**：將 `hostspec` 的 `rdma_device` 設為逗號分隔雙裝置並加 `"nccl_cross_nic": 0`（對應 `TF_RDMA_DEVICES`、`NCCL_IB_HCA`、worker `--rdma` 與 `NCCL_CROSS_NIC=0`）。啟動日誌兩端皆會出現 `rail 0` 與 `rail 1`，硬體 port 計數器確認呈 50% / 50% 分流。
-- **實測收益**：相對單 rail（A1／A2 均值），短提示串列 `+2.30%`（`90.91 → 93.00 tok/s`）、1735-token 較長提示 `+1.76%`（TTFT `-5.33%`）、3-stream 併發 `+4.24%`（sum `135.65 → 141.41 tok/s`）、冷啟動 64K prefill TTFT **`-10.75%`（`+12.05% tok/s`，`30.45s → 27.18s`）**，所有測項 `output_sha256` 完全一致且無額外記憶體壓力。
+- **實測收益與上線驗證**：A1 → B → A2 對照中，短提示串列 `+2.30%`（`90.91 → 93.00 tok/s`）、1735-token 較長提示 `+1.76%`（TTFT `-5.33%`）、3-stream 併發 `+4.24%`（sum `135.65 → 141.41 tok/s`）、Cold 64K Prefill TTFT **`-10.75%`（`30.45s → 27.18s`）**。正式切換上線後實測亦驗證 matched 短提示 `92.64 tok/s`、1735-token `87.03 tok/s`（TTFT `1.052s`）、3-stream `141.43 tok/s`、Cold 64K TTFT `27.178s`（`2,397.5 tok/s`）、Cold 131K TTFT **`56.554s`（`2,309.5 tok/s`）**（`MemAvailable` 最低 `6.353 / 6.846 GiB`），所有測項 `output_sha256` 完全一致且無額外記憶體壓力。
 
 ## 長文快取要分清楚 RAM 與 SSD
 
