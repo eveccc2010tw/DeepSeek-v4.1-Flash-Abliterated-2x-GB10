@@ -97,9 +97,9 @@ docker run --rm --network none --entrypoint python3 \
 2. 用本映像內的 `tf-dsv41-rank-cache /model /rank-cache 0 2` 與 `... 1 2`，針對完成的 graft 產生各 rank cache。先清空其他推論工作以保留建置所需記憶體。
 3. head 使用完整模型與 rank 0 cache，worker 依上游所需 metadata／vision shards 與 rank 1 cache；兩端 template、tokenizer、Engram、kit 版本相同。將固定 recipe 的 `model/chat_template.jinja` 放入準備後的模型目錄。
 4. 兩端 Engram 各讀本機檔案，避免以 NFS 承擔隨機讀取。保存模型／template／rank-cache／image 指紋。
-5. 依自己的拓樸實測 RoCE GID index、HCA、interface、`/dev/infiniband` devices；範例的文件用 IP `192.0.2.10`、`rdma0`、`roce0`、GID 3 都是示例，必須替換。
+5. 依自己的拓樸實測 RoCE GID index、HCA、interface、`/dev/infiniband` devices；範例的文件用 IP `192.0.2.10`、`rdma0`、`roce0,roce1`、GID 3 都是示例，必須替換。DGX Spark／GB10 的 ConnectX-7 單埠通常暴露兩條可用 PCIe rail（常見為 `rocep1s0f1` 與 `roceP2p1s0f1`），可先以 `ibdev2netdev` 確認兩條皆為 `Up`、兩條的 RoCE v2 GID index 相同且各自 IP 互通後，將 `rdma_device` 設為逗號分隔雙裝置並加 `nccl_cross_nic: 0`（同時於 `rdma_nodes` 掛入對應的 `/dev/infiniband/uverbs*`）。若環境僅單條 RoCE rail，改回單一裝置並移除 `nccl_cross_nic` 即可。
 
-複製 [head](../examples/hostspec-head.json)／[worker](../examples/hostspec-worker.json) 到不納入 Git 的私有設定目錄，填實際絕對路徑及網路參數，保留明確的 48-row、0.5 GiB cache、32 GiB spill、35 GiB free floor、`rdma_cpus: "0"`（兩端對應 `TF_DS_RDMA_CPUS=0`，在 GB10 將 `tf-rdma-proxy` 綁定在 Cortex-A725 CPU 0）與 `engram_lead: true`（兩端對應 `TF_DS_ENGRAM_LEAD=1`，開啟 Engram chunk-ahead 預讀）。若部署於不同 CPU 拓樸，請將 `rdma_cpus` 改為該平台的非主要計算小核或留空不設定。新 spill 目錄需先建立。Head 的 `api_key_file` 是你自行建立的非空 0600 檔案；spec 只記路徑。
+複製 [head](../examples/hostspec-head.json)／[worker](../examples/hostspec-worker.json) 到不納入 Git 的私有設定目錄，填實際絕對路徑及網路參數，保留明確的 48-row、0.5 GiB cache、32 GiB spill、35 GiB free floor、雙 rail RoCE（`rdma_device: "roce0,roce1"`＋`nccl_cross_nic: 0`，須替換為實機 `ibdev2netdev` 顯示的雙 `Up` 裝置）、`rdma_cpus: "0"`（兩端對應 `TF_DS_RDMA_CPUS=0`，在 GB10 將 `tf-rdma-proxy` 綁定在 Cortex-A725 CPU 0）與 `engram_lead: true`（兩端對應 `TF_DS_ENGRAM_LEAD=1`，開啟 Engram chunk-ahead 預讀）。若部署於不同 CPU 拓樸，請將 `rdma_cpus` 改為該平台的非主要計算小核或留空不設定。新 spill 目錄需先建立。Head 的 `api_key_file` 是你自行建立的非空 0600 檔案；spec 只記路徑。
 
 候選容器 helper 要求 `--original` 指向保留的舊容器，以保存回退 inspect；適用既有部署升級，**不支援空機首次建立容器**。首次部署請依 `candidate_config()` 產生的 Docker create request 和上游的啟動／裝置契約自行建立，這部分本公開版沒有一鍵工具。
 

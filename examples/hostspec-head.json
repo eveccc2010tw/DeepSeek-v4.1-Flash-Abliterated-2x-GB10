@@ -1,11 +1,13 @@
 {
   "master_address": "192.0.2.10",
   "socket_interface": "rdma0",
-  "rdma_device": "roce0",
+  "rdma_device": "roce0,roce1",
+  "nccl_cross_nic": 0,
   "gid_index": 3,
   "rdma_nodes": [
     "/dev/infiniband/rdma_cm",
-    "/dev/infiniband/uverbs0"
+    "/dev/infiniband/uverbs0",
+    "/dev/infiniband/uverbs1"
   ],
   "model_dir": "/srv/deepseek/model-ablit",
   "cache_dir": "/srv/deepseek/rank-cache",

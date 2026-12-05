@@ -41,6 +41,14 @@ guard 先於 rank 啟動；一端 rank 結束，由 supervisor 停整對。停�
 - **`TF_DS_ENGRAM_LEAD=1`（引擎內建＋補丁 0035）**：讓每個 Engram 層用獨立 reader 執行緒提前一個 chunk 預讀下一塊 prompt rows，與計算重疊。在 `O_DIRECT`（`TF_DS_ENGRAM_AIO=1`）實測下，64K 冷啟動 prefill TTFT 由 `29.841s`／`30.316s` 縮短至 `28.690s`（`-4.6%`／`+4.8% tok/s`），131K 冷啟動 TTFT 由 `62.108s`／`63.343s` 縮短至 `59.186s`（`-5.6%`／`+6.0% tok/s`）；131K 最低 `MemAvailable` 維持 `6.744 / 7.311 GiB`，未增加記憶體壓力。
 - **不適用項說明**：對照同期間公開的 `GLM-5.3-Flash-DGX-Sparks-1104` 配方，其 `TF_GLM_PDL`、`qmmf`、DFlash2 草稿模型與 4bpw `mcg` 屬 GLM-5.3 架構專用，DeepSeek-V4.1（CSA2 + Engram + `/kit`）不適用；本配方已啟用 `KV_SHARD=1`、`L2_PREFETCH=1`、`HC_SIDE=1`、`ENGRAM_AIO=1`、`GRAPHS=1`（cap 128）、`ROUND_ROWS=48` 與 32 GiB SSD spill。
 
+## 雙 Rail RoCE（2026-12-05 更新）
+
+DGX Spark／GB10 的 ConnectX-7 單一 QSFP 埠暴露兩條獨立 PCIe link（兩組 netdev 與兩組 RDMA 裝置，常見為 `rocep1s0f1` 與 `roceP2p1s0f1`）。`bertholomus/TensorFold@fbbc9713` 原生即支援逗號分隔多裝置，免重編映像即可將 TP=2 decode 的 one-hop `rdma_gather` 與 NCCL 通訊分攤至雙 rail：
+
+- **前置條件**：確認兩端兩組介面皆配置互連子網且 `ibdev2netdev` 顯示 `Up`、兩組裝置的 RoCE v2 GID index 一致（本實機皆為 `gid_index=3`、`path_mtu=5`），並於容器掛入兩組裝置對應的 `/dev/infiniband/uverbs*`。
+- **設定方式**：將 `hostspec` 的 `rdma_device` 設為逗號分隔雙裝置並加 `"nccl_cross_nic": 0`（對應 `TF_RDMA_DEVICES`、`NCCL_IB_HCA`、worker `--rdma` 與 `NCCL_CROSS_NIC=0`）。啟動日誌兩端皆會出現 `rail 0` 與 `rail 1`，硬體 port 計數器確認呈 50% / 50% 分流。
+- **實測收益**：相對單 rail（A1／A2 均值），短提示串列 `+2.30%`（`90.91 → 93.00 tok/s`）、1735-token 較長提示 `+1.76%`（TTFT `-5.33%`）、3-stream 併發 `+4.24%`（sum `135.65 → 141.41 tok/s`）、冷啟動 64K prefill TTFT **`-10.75%`（`+12.05% tok/s`，`30.45s → 27.18s`）**，所有測項 `output_sha256` 完全一致且無額外記憶體壓力。
+
 ## 長文快取要分清楚 RAM 與 SSD
 
 `fill_chunks=1`、`fill_first=1`、`fill_cut_in=8192` 讓長 prefill 之間可插入短請求。實測短請求 4.618 秒完成，早於長請求約 146 秒首字。這是該 workload 的結果，不是所有請求的延遲保證。

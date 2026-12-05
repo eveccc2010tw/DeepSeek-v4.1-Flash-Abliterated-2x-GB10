@@ -111,6 +111,7 @@ class NativeCandidateTests(unittest.TestCase):
             self.assertNotIn("WEIGHTLESS_STEER_PATH", env)
             self.assertNotIn("TF_DS_RDMA_CPUS", env)
             self.assertNotIn("TF_DS_ENGRAM_LEAD", env)
+            self.assertNotIn("NCCL_CROSS_NIC", env)
             host = cfg["HostConfig"]
             self.assertEqual(host["NetworkMode"], "host")
             self.assertEqual(host["RestartPolicy"]["Name"], "no")
@@ -244,6 +245,26 @@ class NativeCandidateTests(unittest.TestCase):
                            ("rdma_cpus", True), ("rdma_cpus", 1.5),
                            ("engram_lead", "1"), ("engram_lead", "true"),
                            ("engram_lead", 2), ("engram_lead", 1.0)):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                module.candidate_config({**self.spec, key: value}, "sha256:test")
+
+    def test_dual_rail_roce_and_cross_nic_align_across_both_ranks(self):
+        spec = {**self.spec, "rdma_device": "roce0,roce1", "nccl_cross_nic": 0}
+        head_cfg = module.candidate_config(spec, "sha256:test")
+        worker_cfg = module.candidate_config({**spec, "rank": 1}, "sha256:test")
+        head_env = dict(e.split("=", 1) for e in head_cfg["Env"])
+        worker_env = dict(e.split("=", 1) for e in worker_cfg["Env"])
+        for env in (head_env, worker_env):
+            self.assertEqual(env["NCCL_IB_HCA"], "roce0,roce1")
+            self.assertEqual(env["NCCL_CROSS_NIC"], "0")
+        self.assertEqual(head_env["TF_RDMA_DEVICES"], "roce0,roce1")
+        wcmd = worker_cfg["Cmd"]
+        self.assertEqual(wcmd[wcmd.index("--rdma") + 1], "roce0,roce1")
+        for key, value in (("rdma_device", "roce0,"), ("rdma_device", ",roce1"),
+                           ("rdma_device", "roce0,roce0"), ("rdma_device", "a,b,c,d,e"),
+                           ("rdma_device", "roce0, roce1"),
+                           ("nccl_cross_nic", -1), ("nccl_cross_nic", 3),
+                           ("nccl_cross_nic", True), ("nccl_cross_nic", "0")):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 module.candidate_config({**self.spec, key: value}, "sha256:test")
 
