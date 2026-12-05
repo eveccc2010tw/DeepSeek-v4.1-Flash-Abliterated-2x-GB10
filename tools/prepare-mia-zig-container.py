@@ -236,6 +236,27 @@ def engram_lead_enabled(spec):
     return bool(val)
 
 
+def rdma_devices_setting(spec):
+    """Single or comma-separated RDMA HCA names (e.g. 'roce0' or 'roce0,roce1' for dual-rail RoCE)."""
+    value = spec["rdma_device"]
+    if not isinstance(value, str) or not value or any(c.isspace() for c in value):
+        raise ValueError("Missing or invalid transport setting: rdma_device")
+    parts = value.split(",")
+    if not 1 <= len(parts) <= 4 or any(not p for p in parts) or len(set(parts)) != len(parts):
+        raise ValueError("rdma_device must list 1 to 4 unique non-empty RDMA device names")
+    return ",".join(parts)
+
+
+def nccl_cross_nic_setting(spec):
+    """Optional NCCL_CROSS_NIC (0=keep each rail paired, 1=allow cross-NIC, 2=auto); None leaves unset."""
+    raw = spec.get("nccl_cross_nic")
+    if raw is None:
+        return None
+    if type(raw) is not int or raw not in (0, 1, 2):
+        raise ValueError("nccl_cross_nic must be 0, 1 or 2")
+    return raw
+
+
 def engine_identity(spec, image_labels=None):
     """(engine_id, recipe_patches): prefers explicit spec overrides, else inspected image labels, else module defaults."""
     labels = image_labels or {}
@@ -272,10 +293,12 @@ def candidate_config(spec, image_id, image_labels=None):
     idle_s, nap_us = rdma_backoff(spec)
     rdma_cpus = rdma_cpus_setting(spec)
     engram_lead = engram_lead_enabled(spec)
+    rdma_devices = rdma_devices_setting(spec)
+    cross_nic = nccl_cross_nic_setting(spec)
     gid = spec["gid_index"]
     if type(gid) is not int or not 0 <= gid <= 255:
         raise ValueError("Invalid verified RoCE GID index")
-    for key in ("master_address", "socket_interface", "rdma_device"):
+    for key in ("master_address", "socket_interface"):
         value = spec[key]
         if not isinstance(value, str) or not value or any(c.isspace() for c in value):
             raise ValueError("Missing or invalid transport setting: " + key)
@@ -313,12 +336,14 @@ def candidate_config(spec, image_id, image_labels=None):
         "TF_DS_ROUND_ROWS": str(round_rows),
         "TF_RDMA_IDLE_S": str(idle_s), "TF_RDMA_NAP_US": str(nap_us),
         "TF_RDMA_GID_INDEX": str(gid), "NCCL_IB_GID_INDEX": str(gid),
-        "NCCL_IB_HCA": spec["rdma_device"], "NCCL_NET": "IB",
+        "NCCL_IB_HCA": rdma_devices, "NCCL_NET": "IB",
         "NCCL_IB_DISABLE": "0", "NCCL_SOCKET_IFNAME": spec["socket_interface"],
         "NCCL_DEBUG": "WARN",
     }
     if nchannels > 0:
         env["NCCL_MAX_NCHANNELS"] = str(nchannels)
+    if cross_nic is not None:
+        env["NCCL_CROSS_NIC"] = str(cross_nic)
     if rdma_cpus is not None:
         env["TF_DS_RDMA_CPUS"] = rdma_cpus
     if engram_lead:
@@ -349,7 +374,7 @@ def candidate_config(spec, image_id, image_labels=None):
                    TF_DS_KIT="/kit", TENSORFOLD_CUDA_KERNELS="/kit/aot",
                    TF_DS_ENGRAM="/engram", TF_DS_TOKEN_MAP="/token-map.json",
                    TF_DS_GRAPHS=str(graphs), TF_DS_HC_SIDE="1", TF_DS_L2_PREFETCH="1",
-                   TF_DS_ENGRAM_AIO="1", TF_RDMA_DEVICES=spec["rdma_device"],
+                   TF_DS_ENGRAM_AIO="1", TF_RDMA_DEVICES=rdma_devices,
                    TF_DS_PREFILL_INTERLEAVE_MS="250",
                    TF_DS_COPY_ROWS=str(copy_rows),
                    TF_DS_COPY_SKIP="1" if copy_skip else "0",
@@ -380,7 +405,7 @@ def candidate_config(spec, image_id, image_labels=None):
                    "--drafts", "1", "--graphs", str(graphs)]
         if graphs == 1 and graph_cap > 0:
             command += ["--graph-cap", str(graph_cap)]
-        command += ["--side", "1", "--prefetch", "1", "--aio", "1", "--rdma", spec["rdma_device"]]
+        command += ["--side", "1", "--prefetch", "1", "--aio", "1", "--rdma", rdma_devices]
     return {
         "Image": image_id, "Entrypoint": [], "Cmd": command,
         "Env": [f"{k}={v}" for k, v in env.items()],

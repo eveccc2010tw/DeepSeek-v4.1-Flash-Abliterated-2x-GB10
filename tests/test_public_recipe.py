@@ -59,6 +59,11 @@ class PublicRecipeTests(unittest.TestCase):
             self.assertEqual(env['TF_DS_RECIPE_PATCHES'], 'public-digest')
             self.assertEqual(env['TF_DS_RDMA_CPUS'], '0')
             self.assertEqual(env['TF_DS_ENGRAM_LEAD'], '1')
+            self.assertEqual(env['NCCL_IB_HCA'], 'roce0,roce1')
+            self.assertEqual(env['NCCL_CROSS_NIC'], '0')
             if spec['rank'] == 0:
+                self.assertEqual(env['TF_RDMA_DEVICES'], 'roce0,roce1')
                 self.assertEqual(env['TF_DS_COPY_ROWS'], '48')
                 self.assertEqual(cfg['Cmd'][cfg['Cmd'].index('--prompt-cache-gib')+1], '0.5')
+            else:
+                self.assertEqual(cfg['Cmd'][cfg['Cmd'].index('--rdma')+1], 'roce0,roce1')

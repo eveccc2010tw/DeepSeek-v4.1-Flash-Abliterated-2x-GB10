@@ -92,6 +92,22 @@ python3 tools/summarize-ab.py --records records/ab
 - Cold 64K prefill（`65282` tok，`cached=0`）：TTFT **`28.641s`**（**`2279.4 tok/s`**），`output_sha256`（`27a9f301bc68...`）一致，`MemAvailable` 最低 `rank 0 6.780 GiB`／`rank 1 7.351 GiB`。
 - 合併部署後未再重跑 131K 與 3-stream 壓測（已於同晚稍早分項 A/B 各自實測）。
 
+## 2026-12-05 雙 Rail RoCE A1 → B → A2 實測
+
+測試區間：2026-12-05T10:41 至 2026-12-05T10:54+08:00。固定相同 B 映像（`fbbc97132cd0+e6ea17d42858`）、相同 EAQ v1.1＋Keys 覆層權重、48-row、`KV_SHARD=1`、`PARALLEL=3`、`TF_DS_RDMA_CPUS=0`、`TF_DS_ENGRAM_LEAD=1`、`temperature=0`／thinking off、每組先 warmup。Arm B 使用獨立暫存 spill 目錄，僅將 `TF_RDMA_DEVICES`、`NCCL_IB_HCA`、rank 1 `--rdma` 設為雙 rail（`rocep1s0f1,roceP2p1s0f1`）並加 `NCCL_CROSS_NIC=0`。
+
+| 測項 | A1（單 rail 基準） | B（雙 rail RoCE） | A2（還原單 rail 復測） | B 相對 A1／A2 均值 |
+| --- | ---: | ---: | ---: | ---: |
+| 短提示串列（9 筆中位） | `90.94 tok/s`（TTFT `0.307s`） | **`93.00 tok/s`（TTFT `0.301s`）** | `90.88 tok/s`（TTFT `0.306s`） | **`+2.30%`**（TTFT `-1.64%`） |
+| ├ 短提示 1 / 2 / 3（各 3 輪中位） | `91.70` / `84.01` / `91.37` | **`93.56` / `84.80` / `93.00`** | `91.97` / `83.73` / `90.88` | `+1.88%` / `+1.11%` / `+2.06%` |
+| 較長提示 1735→128（3 筆中位） | `85.59 tok/s`（TTFT `1.134s`） | **`86.98 tok/s`（TTFT `1.070s`）** | `85.35 tok/s`（TTFT `1.126s`） | **`+1.76%`**（TTFT **`-5.33%`**） |
+| 3-stream 併發總吞吐（3 輪中位） | `133.40` sum / `125.19` wall | **`141.41` sum / `132.41` wall** | `137.91` sum / `129.58` wall | **`+4.24%`** sum / **`+3.95%`** wall |
+| Cold 64K Prefill（`cached=0`） | `30.797s` / `2,103.1 tok/s` | **`27.178s` / `2,383.7 tok/s`** | `30.104s` / `2,151.5 tok/s` | **TTFT `-10.75%`（`+12.05%`）** |
+| 測後 `MemAvailable`（rank 0 / rank 1） | — | `6.66 GiB` / `6.92 GiB` | `6.34 GiB` / `6.59 GiB` | 無額外記憶體壓力 |
+
+- 啟動日誌確認雙端 `rail 0` 與 `rail 1` 皆以 `gid_index=3, path_mtu=5` 建立；rank 0 硬體 port 計數器顯示 `rocep1s0f1` 增量 `+15,376,020,627` TX／`+12,111,115,171` RX、`roceP2p1s0f1` 增量 `+15,324,805,752` TX／`+12,059,903,629` RX（50% / 50% 分流）。
+- A1、B、A2 所有串列與冷啟動 64K 測項之 `output_sha256` 完全一致。本次未測 131K–300K 長文與 24 小時壓測。
+
 ## 已知限制
 
 沒有測滿 1M、24 小時 soak、冷 page-cache 載入、全權重重新 hash、硬 guard 或 rank crash 注入，也沒有廣泛程式題品質／拒答率評測。
