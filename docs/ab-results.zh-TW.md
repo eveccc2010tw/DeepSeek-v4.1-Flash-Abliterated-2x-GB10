@@ -125,6 +125,12 @@ python3 tools/summarize-ab.py --records records/ab
 - **正式上線硬體分流計數器（rank 0 整輪驗證累積增量）**：`rocep1s0f1` **`+134,998,175,288` TX／`+119,202,766,420` RX**、`roceP2p1s0f1` **`+134,747,966,624` TX／`+118,952,563,832` RX**（實際 50.0% / 50.0% 雙軌分流）。
 - A1、B、A2 與正式雙 rail 上線所有 matched 與長文測項之 `output_sha256` 完全一致。雙 rail 上線後尚未重跑 300K 重複恢復與 24 小時穩定性壓測。
 
+## 2026-12-05 路線 A（vLLM `sfxnz e22-perf7`＋去限制嫁接＋C5 雙項加速）對照
+
+同日於同一對 2× GB10 另完成路線 A（`sfxnz e22-perf7`＋`drowzeys` `wo_b_l10_35_1017` 去限制覆層）與 C5（雙軌 200G RoCEv2 Direct All-Reduce ＋ GPU 零延遲 Prompt 錨定 Suffix Draft Extender）拆測與合併實測：
+- 原版路線 A `A0` vs 路線 B（TensorFold 雙 rail）：Cold 64K Prefill `16.975s (3,831.6 tok/s)` vs `27.178s (2,397.5 tok/s)`（路線 A 快 ~60%）；3-stream sum `147.19` vs `141.43 tok/s`（+4.1%）；短題純單流 `73.79–76.63` vs `92.64 tok/s`。
+- 路線 A `C5` vs 原版 `A0`（5 項單流 `cached=0` 3 輪中位）：`matched_short` `73.79 → 78.68`（峰值 `81.51`，+6.6%）、`code_edit` `93.46 → 118.01`（峰值 `118.76`，+26.3%）、`bench code` `63.00 → 68.14`（+8.2%）、`prose` `48.71 → 52.72`（+8.2%）、`structured` `112.21 → 121.58`（+8.4%）；程式三項幾何平均 `+13.3%`、五項總平均 `+11.3%`。完整拆測（`A0`／`C1`～`C5`）與微基準詳見 [路線 A 報告](route-a-vllm-e22.zh-TW.md)。
+
 ## 已知限制
 
 沒有測滿 1M、24 小時 soak、冷 page-cache 載入、全權重重新 hash、硬 guard 或 rank crash 注入，也沒有廣泛程式題品質／拒答率評測。
