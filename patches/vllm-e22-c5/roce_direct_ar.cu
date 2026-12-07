@@ -130,6 +130,35 @@ __device__ __forceinline__ uint64_t ld_acquire_sys_u64(const uint64_t* ptr) {
     return val;
 }
 
+__device__ __forceinline__ void st_wt_v4(uint4* ptr, uint4 val) {
+    asm volatile("st.global.wt.v4.u32 [%0], {%1, %2, %3, %4};"
+                 : : "l"(ptr), "r"(val.x), "r"(val.y), "r"(val.z), "r"(val.w) : "memory");
+}
+
+__device__ __forceinline__ void st_wt_u8(uint8_t* ptr, uint8_t val) {
+    uint32_t v = val;
+    asm volatile("st.global.wt.u8 [%0], %1;" : : "l"(ptr), "r"(v) : "memory");
+}
+
+__device__ __forceinline__ uint4 ld_cv_v4(const uint4* ptr) {
+    uint4 val;
+    asm volatile("ld.global.cv.v4.u32 {%0, %1, %2, %3}, [%4];"
+                 : "=r"(val.x), "=r"(val.y), "=r"(val.z), "=r"(val.w) : "l"(ptr) : "memory");
+    return val;
+}
+
+__device__ __forceinline__ uint16_t ld_cv_u16(const uint16_t* ptr) {
+    uint16_t val;
+    asm volatile("ld.global.cv.u16 %0, [%1];" : "=h"(val) : "l"(ptr) : "memory");
+    return val;
+}
+
+__device__ __forceinline__ float ld_cv_f32(const float* ptr) {
+    float val;
+    asm volatile("ld.global.cv.f32 %0, [%1];" : "=f"(val) : "l"(ptr) : "memory");
+    return val;
+}
+
 template <int DTYPE_ID>
 __global__ void roce_ar_coop_kernel(
     const void* __restrict__ in_ptr,
@@ -147,22 +176,25 @@ __global__ void roce_ar_coop_kernel(
     // All other threads read the incremented value after grid.sync() (or pre-read + 1!).
     const uint64_t seq = (*gpu_seq) + 1ULL;
     const uint32_t slot = static_cast<uint32_t>(seq & (NUM_SLOTS - 1));
-    uint8_t* __restrict__ send_p = reg->send_buf[slot];
-    const uint8_t* __restrict__ recv_p = reg->recv_buf[slot];
+    uint8_t* send_p = reg->send_buf[slot];
+    const uint8_t* recv_p = reg->recv_buf[slot];
 
-    // 1. Multi-SM coalesced 16-byte copy in_ptr -> send_buf[slot]
+    // 1. Multi-SM coalesced 16-byte write-through copy in_ptr -> send_buf[slot]
+    //    Write-through + per-CTA __threadfence_system() guarantees every SM's stores
+    //    are globally visible to the host CPU/NIC DMA before thread 0 rings doorbell.
     const uint32_t n_vec = nbytes >> 4;
     const uint4* __restrict__ in_v = reinterpret_cast<const uint4*>(in_ptr);
-    uint4* __restrict__ send_v = reinterpret_cast<uint4*>(send_p);
+    uint4* send_v = reinterpret_cast<uint4*>(send_p);
     for (uint32_t i = gtid; i < n_vec; i += gthreads) {
-        send_v[i] = in_v[i];
+        st_wt_v4(&send_v[i], in_v[i]);
     }
     const uint32_t tail_off = n_vec << 4;
     const uint8_t* __restrict__ in_b = reinterpret_cast<const uint8_t*>(in_ptr);
     for (uint32_t i = tail_off + gtid; i < nbytes; i += gthreads) {
-        send_p[i] = in_b[i];
+        st_wt_u8(&send_p[i], in_b[i]);
     }
 
+    __threadfence_system();
     grid.sync();
 
     // 2. Global thread 0 updates gpu_seq, rings CPU proxy doorbell, and waits for peer RDMA writes
@@ -185,18 +217,19 @@ __global__ void roce_ar_coop_kernel(
     }
 
     grid.sync();
+    __threadfence_system();
 
-    // 3. Multi-SM vectorized sum: out = in_ptr (L2-hot!) + recv_buf
-    // Safe for both out-of-place and in-place (in_ptr == out_ptr) because each thread
-    // reads in_ptr[i] into registers before writing out_ptr[i].
+    // 3. Multi-SM vectorized sum: out = in_ptr (L2-hot!) + recv_buf (ld.global.cv!)
+    //    Using ld.global.cv bypasses/invalidates SM L1 so SMs 1..3 NEVER read stale
+    //    recv_buf[slot] data from seq - NUM_SLOTS (4 transformer layers earlier!).
     if constexpr (DTYPE_ID == 0) {
         const uint32_t n8 = numel >> 3;
         const uint4* __restrict__ a4 = reinterpret_cast<const uint4*>(in_ptr);
-        const uint4* __restrict__ b4 = reinterpret_cast<const uint4*>(recv_p);
+        const uint4* b4 = reinterpret_cast<const uint4*>(recv_p);
         uint4* __restrict__ o4 = reinterpret_cast<uint4*>(out_ptr);
         for (uint32_t i = gtid; i < n8; i += gthreads) {
             uint4 va = a4[i];
-            uint4 vb = b4[i];
+            uint4 vb = ld_cv_v4(&b4[i]);
             uint4 vo;
             __nv_bfloat162* pa = reinterpret_cast<__nv_bfloat162*>(&va);
             __nv_bfloat162* pb = reinterpret_cast<__nv_bfloat162*>(&vb);
@@ -208,19 +241,21 @@ __global__ void roce_ar_coop_kernel(
             o4[i] = vo;
         }
         const __nv_bfloat16* __restrict__ a1 = reinterpret_cast<const __nv_bfloat16*>(in_ptr);
-        const __nv_bfloat16* __restrict__ b1 = reinterpret_cast<const __nv_bfloat16*>(recv_p);
+        const uint16_t* b1 = reinterpret_cast<const uint16_t*>(recv_p);
         __nv_bfloat16* __restrict__ o1 = reinterpret_cast<__nv_bfloat16*>(out_ptr);
         for (uint32_t i = (n8 << 3) + gtid; i < numel; i += gthreads) {
-            o1[i] = __hadd(a1[i], b1[i]);
+            uint16_t raw = ld_cv_u16(&b1[i]);
+            __nv_bfloat16 bv = *reinterpret_cast<const __nv_bfloat16*>(&raw);
+            o1[i] = __hadd(a1[i], bv);
         }
     } else if constexpr (DTYPE_ID == 1) {
         const uint32_t n8 = numel >> 3;
         const uint4* __restrict__ a4 = reinterpret_cast<const uint4*>(in_ptr);
-        const uint4* __restrict__ b4 = reinterpret_cast<const uint4*>(recv_p);
+        const uint4* b4 = reinterpret_cast<const uint4*>(recv_p);
         uint4* __restrict__ o4 = reinterpret_cast<uint4*>(out_ptr);
         for (uint32_t i = gtid; i < n8; i += gthreads) {
             uint4 va = a4[i];
-            uint4 vb = b4[i];
+            uint4 vb = ld_cv_v4(&b4[i]);
             uint4 vo;
             __half2* pa = reinterpret_cast<__half2*>(&va);
             __half2* pb = reinterpret_cast<__half2*>(&vb);
@@ -232,26 +267,29 @@ __global__ void roce_ar_coop_kernel(
             o4[i] = vo;
         }
         const __half* __restrict__ a1 = reinterpret_cast<const __half*>(in_ptr);
-        const __half* __restrict__ b1 = reinterpret_cast<const __half*>(recv_p);
+        const uint16_t* b1 = reinterpret_cast<const uint16_t*>(recv_p);
         __half* __restrict__ o1 = reinterpret_cast<__half*>(out_ptr);
         for (uint32_t i = (n8 << 3) + gtid; i < numel; i += gthreads) {
-            o1[i] = __hadd(a1[i], b1[i]);
+            uint16_t raw = ld_cv_u16(&b1[i]);
+            __half bv = *reinterpret_cast<const __half*>(&raw);
+            o1[i] = __hadd(a1[i], bv);
         }
     } else {
         const uint32_t n4 = numel >> 2;
         const float4* __restrict__ a4 = reinterpret_cast<const float4*>(in_ptr);
-        const float4* __restrict__ b4 = reinterpret_cast<const float4*>(recv_p);
+        const uint4* b4 = reinterpret_cast<const uint4*>(recv_p);
         float4* __restrict__ o4 = reinterpret_cast<float4*>(out_ptr);
         for (uint32_t i = gtid; i < n4; i += gthreads) {
             float4 va = a4[i];
-            float4 vb = b4[i];
+            uint4 vb_u = ld_cv_v4(&b4[i]);
+            float4 vb = *reinterpret_cast<const float4*>(&vb_u);
             o4[i] = make_float4(va.x + vb.x, va.y + vb.y, va.z + vb.z, va.w + vb.w);
         }
         const float* __restrict__ a1 = reinterpret_cast<const float*>(in_ptr);
-        const float* __restrict__ b1 = reinterpret_cast<const float*>(recv_p);
+        const float* b1 = reinterpret_cast<const float*>(recv_p);
         float* __restrict__ o1 = reinterpret_cast<float*>(out_ptr);
         for (uint32_t i = (n4 << 2) + gtid; i < numel; i += gthreads) {
-            o1[i] = a1[i] + b1[i];
+            o1[i] = a1[i] + ld_cv_f32(&b1[i]);
         }
     }
 }

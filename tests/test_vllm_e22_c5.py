@@ -75,8 +75,19 @@ class VllmE22C5Tests(unittest.TestCase):
             if p.is_file():
                 text = p.read_text(encoding="utf-8", errors="ignore")
                 self.assertIsNone(private_pat.search(text), f"private string found in {p.name}")
-        doc_text = (ROOT / "docs" / "route-a-vllm-e22.zh-TW.md").read_text(encoding="utf-8")
-        self.assertIsNone(private_pat.search(doc_text), "private string found in docs/route-a-vllm-e22.zh-TW.md")
+        for doc_rel in ("README.md", "docs/route-a-vllm-e22.zh-TW.md"):
+            doc_text = (ROOT / doc_rel).read_text(encoding="utf-8")
+            self.assertIsNone(private_pat.search(doc_text), f"private string found in {doc_rel}")
+
+    def test_roce_direct_ar_system_scope_coherency(self):
+        src = (PATCH_DIR / "roce_direct_ar.cu").read_text(encoding="utf-8")
+        self.assertIn("st.global.wt.v4.u32", src)
+        self.assertIn("st.global.wt.u8", src)
+        self.assertIn("__threadfence_system();", src)
+        self.assertIn("ld.global.cv.v4.u32", src)
+        self.assertIn("ld.global.cv.u16", src)
+        self.assertIn("ld.global.cv.f32", src)
+        self.assertIn('"roce0,roce1"', src)
 
 
 if __name__ == "__main__":
